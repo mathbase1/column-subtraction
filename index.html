@@ -1,1 +1,423 @@
+<!DOCTYPE html> 
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drag-Digit Column Subtraction</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
 
+<style>
+:root{ --cell:108px; --cInd:#4338ca; --cLav:#ecebff; --cGood:#bbf7d0; --cBad:#f9a8d4; }
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{
+  display:flex;flex-direction:column;align-items:center;
+  font-family:system-ui,Arial,sans-serif;background:var(--cLav);color:#312e81;
+  overflow:hidden; -webkit-tap-highlight-color:transparent;
+}
+h1{margin:16px 0 4px;font-size:2.4rem}
+#hud{margin-bottom:6px;font-size:1.25rem;display:flex;gap:1.4rem;flex-wrap:wrap;justify-content:center}
+.main{
+  flex:1 0 auto;display:flex;flex-direction:column;align-items:center;gap:1rem;
+  padding-bottom:68px; /* will be updated by JS to avoid overlap with buttons */
+  max-width:100vw;
+  padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
+}
+
+/* question bar */
+#qbar{display:flex;align-items:center;gap:10px;margin-bottom:26px}
+.qbox{width:var(--cell);height:var(--cell);border:4px solid var(--cInd);display:flex;align-items:center;justify-content:center;font-size:calc(var(--cell)*0.40);user-select:none;background:#fff}
+.qbox.digit{cursor:grab;touch-action:none}
+.qbox.digit:active{cursor:grabbing}
+.qplus{font-weight:700;font-size:calc(var(--cell)*0.60);width:auto;height:auto;border:none;background:transparent;padding:0 6px}
+
+/* ---------- toolbox ---------- */
+#toolbox{position:fixed;top:50%;right:16px;transform:translateY(-50%);display:flex;flex-direction:column;gap:16px;z-index:2}
+.borrowTool,
+.extendTool{position:relative;cursor:grab;width:var(--cell);height:var(--cell);border:4px dashed var(--cInd);background:#fff;touch-action:none}
+.borrowTool::before{content:'';position:absolute;left:-4px;top:50%;width:calc(100% + 8px);height:4px;background:var(--cInd);transform:translateY(-50%) rotate(-45deg);transform-origin:center}
+.extendTool::before{content:'';position:absolute;left:50%;top:50%;width:36px;height:36px;border:2px solid var(--cInd);transform:translate(-50%,-50%)}
+
+/* -------- markers dropped in a cell -------- */
+.borrowMarker,
+.extendMarker{position:absolute;inset:0;pointer-events:none}
+.borrowMarker::before{content:'';position:absolute;left:-4px;top:50%;width:calc(100% + 8px);height:4px;background:var(--cInd);transform:translateY(-50%) rotate(-45deg);transform-origin:center}
+
+/* input boxes (scale with cell size) */
+.borrowDigit,
+.extendDigit{
+  position:absolute;border:2px solid var(--cInd);border-radius:6px;
+  font-size:calc(var(--cell)*0.20);text-align:center;background:#fff;color:#dc2626;pointer-events:auto;
+  height:calc(var(--cell)*0.33);width:calc(var(--cell)*0.33);transition:width .15s;
+}
+.borrowDigit{top:calc(var(--cell)*0.08);left:calc(var(--cell)*0.08);}
+.extendDigit{top:50%;left:calc(var(--cell)*0.05);transform:translateY(-50%);}   /* nudged slightly left */
+
+/* grid */
+table{border-collapse:collapse;max-width:100vw}
+th,td{width:var(--cell);height:var(--cell);border:4px solid var(--cInd);text-align:center;vertical-align:middle;position:relative;overflow:hidden}
+th{background:#dbeafe;font-size:calc(var(--cell)*0.14)}
+.drop{background:#f1f5f9}
+.drop.filled{background:#fff;font-size:calc(var(--cell)*0.50)}
+.drop.right{background:var(--cGood)!important}
+.drop.wrong{background:var(--cBad)!important}
+.drop.hover{outline:3px dashed var(--cInd);outline-offset:-3px}
+
+/* answer & carry */
+input.digit{width:100%;height:100%;border:none;background:#fff;color:#dc2626;font-size:calc(var(--cell)*0.50);text-align:center;outline:4px solid transparent}
+input.digit:focus{outline:4px solid var(--cInd)}
+input.digit.right{background:var(--cGood)}
+input.digit.wrong{background:var(--cBad)}
+input.carry{
+  position:absolute;bottom:calc(var(--cell)*0.08);right:calc(var(--cell)*0.08);
+  width:calc(var(--cell)*0.26);height:calc(var(--cell)*0.26);font-size:calc(var(--cell)*0.20);
+  text-align:center;border:2px solid var(--cInd);border-radius:4px;background:#fff;
+}
+
+/* buttons */
+.controls{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:18px;flex-wrap:wrap;z-index:2}
+button{padding:12px 34px;font-size:1.1rem;border:none;border-radius:10px;font-weight:600;cursor:pointer}
+#checkBtn{background:#4f46e5;color:#fff}
+#newBtn{background:#e2e8f0}
+
+/* overlay menu */
+#overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;justify-content:center;align-items:center;z-index:100}
+.card{background:#fff;border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:14px;width:340px}
+.card label{font-weight:600}.hidden{display:none}
+
+/* red flash */
+@keyframes flashRed{0%{background:rgba(255,0,0,.25)}100%{background:transparent}}
+body.flash{animation:flashRed .35s ease-out}
+
+/* compact mode when space is tight */
+body.compact h1{margin:8px 0 2px;font-size:1.75rem}
+body.compact #hud{gap:.8rem;font-size:1rem}
+body.compact #qbar{gap:8px;margin-bottom:12px}
+body.compact .controls button{padding:8px 18px;font-size:.95rem}
+</style>
+</head>
+<body>
+
+<!-- overlay -->
+<div id="overlay">
+  <div class="card">
+    <h2 style="text-align:center">Start Quiz</h2>
+    <label>Name</label><input id="nameInput" placeholder="Your name">
+    <label>Mode</label>
+    <label><input type="radio" name="mode" value="timed" checked> Timed</label>
+    <label><input type="radio" name="mode" value="target"> Target score</label>
+
+    <div id="timeOpts" style="display:flex;flex-direction:column;gap:4px;margin-left:12px">
+      <label><input type="radio" name="timer" value="300"> 5 min</label>
+      <label><input type="radio" name="timer" value="600" checked> 10 min</label>
+      <label><input type="radio" name="timer" value="900"> 15 min</label>
+    </div>
+
+    <div id="goalOpt" class="hidden" style="display:flex;flex-direction:column;gap:6px">
+      <label>Target score</label><input id="goalInput" type="number" min="1" placeholder="e.g. 20">
+    </div>
+
+    <button id="startBtn" style="background:#16a34a;color:#fff;border:none;padding:10px;border-radius:8px">Start</button>
+  </div>
+</div>
+
+<h1>Column Subtraction</h1>
+<div id="hud">
+  <span id="hudName"></span>
+  <span id="hudScore">Score 0</span>
+  <span id="hudTimer" class="hidden">Time <span id="timer">0:00</span></span>
+  <span id="hudGoal" class="hidden">Goal <span id="goalLabel"></span></span>
+</div>
+
+<div class="main">
+  <div id="qbar"></div>
+  <div id="grid"></div>
+</div>
+
+<!-- toolbox -->
+<div id="toolbox">
+  <div id="borrowTool" class="borrowTool" draggable="true" title="Drag for borrowing"></div>
+  <div id="extendTool" class="extendTool" draggable="true" title="Drag to add extra digit"></div>
+</div>
+
+<div class="controls">
+  <button id="checkBtn">Check</button>
+  <button id="newBtn">New Problem</button>
+</div>
+
+<script>
+/* ------------------------------------------------------------------
+   FIT ON ONE SCREEN + AVOID OVERLAP (auto-shrink + reserved areas)
+------------------------------------------------------------------ */
+function reserveForButtons(){
+  const main = document.querySelector('.main');
+  const ctrls = document.querySelector('.controls');
+  const h = ctrls ? Math.ceil(ctrls.getBoundingClientRect().height) : 0;
+  main.style.paddingBottom = (h + 24) + 'px';
+}
+function reserveForToolbox(){
+  const main = document.querySelector('.main');
+  const box = document.getElementById('toolbox');
+  const w = box ? Math.ceil(box.getBoundingClientRect().width) + 24 : 0;
+  main.style.paddingRight = w + 'px';
+}
+function fitEverything(){
+  reserveForButtons();
+  reserveForToolbox();
+
+  const MIN = 28, MAX = 108, STEP = 2;
+  let cell = MAX;
+  const root = document.documentElement;
+  const body = document.body;
+
+  body.classList.remove('compact');
+  body.style.transform = '';
+  body.style.transformOrigin = '';
+
+  while (cell >= MIN){
+    root.style.setProperty('--cell', cell + 'px');
+    void root.offsetHeight;
+    if (body.scrollHeight <= window.innerHeight &&
+        body.scrollWidth  <= window.innerWidth) break;
+    cell -= STEP;
+  }
+  if (cell <= 44) body.classList.add('compact');
+
+  const overlayVisible = getComputedStyle(document.getElementById('overlay')).display !== 'none';
+  if (!overlayVisible && (body.scrollHeight > window.innerHeight || body.scrollWidth > window.innerWidth)){
+    const scale = Math.min(window.innerWidth / body.scrollWidth, window.innerHeight / body.scrollHeight);
+    body.style.transformOrigin = 'top center';
+    body.style.transform = `scale(${Math.max(0.85, Math.min(1, scale))})`;
+  }
+}
+window.addEventListener('load',   fitEverything);
+window.addEventListener('resize', fitEverything);
+
+/* helpers & constants */
+const $=id=>document.getElementById(id);
+const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const PAIRS=[[2,2],[3,2],[3,3],[4,3],[4,2]];
+const confetti=window.confetti;
+
+/* state */
+let a=0,b=0,score=0,name='Player';
+let mode='timed',timeLeft=0,timer=null,goal=null;
+
+/* overlay logic */
+[...document.querySelectorAll('input[name="mode"]')].forEach(r=>r.onchange=()=>toggleMode(r.value));
+function toggleMode(v){$('timeOpts').classList.toggle('hidden',v!=='timed');$('goalOpt').classList.toggle('hidden',v!=='target');}
+toggleMode('timed');
+
+$('startBtn').onclick=()=>{
+  name=$('nameInput').value.trim()||'Player';
+  mode=document.querySelector('input[name="mode"]:checked').value;
+  score=0;updateScore();$('hudName').textContent=`👤 ${name}`;
+
+  if(mode==='timed'){
+    timeLeft=parseInt(document.querySelector('input[name="timer"]:checked').value,10);
+    $('hudTimer').classList.remove('hidden');$('hudGoal').classList.add('hidden');startTimer();
+  }else{
+    goal=parseInt($('goalInput').value,10)||0;$('goalLabel').textContent=goal;
+    $('hudGoal').classList.remove('hidden');$('hudTimer').classList.add('hidden');clearInterval(timer);$('timer').textContent='∞';
+  }
+  $('overlay').style.display='none';newProblem();fitEverything();
+};
+
+/* timer */
+function startTimer(){clearInterval(timer);tick();timer=setInterval(tick,1000);
+  function tick(){ $('timer').textContent=`${Math.floor(timeLeft/60)}:${String(timeLeft%60).padStart(2,'0')}`; if(timeLeft--<=0)endQuiz("⏰ Time’s up!"); }}
+
+/* question bar */
+function buildQBar(){
+  const bar=$('qbar');bar.innerHTML='';
+  addNum(a,'a');bar.appendChild(box('−',false));addNum(b,'b');
+
+  function addNum(num,row){[...String(num)].forEach((d,i)=>{
+      const col=4-[...String(num)].length+i;
+      const bx=box(d,true);bx.dataset.row=row;bx.dataset.col=col;bx.dataset.val=d;
+      bx.ondragstart=e=>e.dataTransfer.setData('text/plain',JSON.stringify({row,col,val:d}));
+      bx.addEventListener('pointerdown', ev => startPointerDragDigit(ev,{row,col,val:d}), {passive:false});
+      bar.appendChild(bx);
+  });}
+  function box(t,drag){const d=document.createElement('div');d.className='qbox'+(drag?' digit':' qplus');d.textContent=t;d.draggable=drag;return d;}
+}
+
+/* grid */
+const pad4=a=>{a=[...a];while(a.length<4)a.unshift('0');return a;};
+function buildGrid(){
+  const tbl=document.createElement('table');
+  tbl.appendChild(row(['Thousands','Hundreds','Tens','Ones'],'th'));
+  tbl.appendChild(drop('a'));tbl.appendChild(drop('b'));tbl.appendChild(ans());
+  $('grid').innerHTML='';$('grid').appendChild(tbl);
+
+  function row(a,t){const tr=document.createElement('tr');a.forEach(x=>{const c=document.createElement(t);c.textContent=x;tr.appendChild(c);});return tr;}
+  function drop(r){
+    const tr=document.createElement('tr');
+    for(let c=0;c<4;c++){
+      const td=document.createElement('td');
+      td.className='drop';td.dataset.row=r;td.dataset.col=c;
+      td.ondragover=e=>e.preventDefault();
+      td.ondrop=handleDrop;
+      td.ondblclick=()=>{td.querySelector('.borrowMarker')?.remove();td.querySelector('.extendMarker')?.remove();};
+      tr.appendChild(td);
+    }
+    return tr;
+  }
+  function ans(){
+    const tr=document.createElement('tr');
+    for(let c=0;c<4;c++){
+      const td=document.createElement('td');
+      const d=document.createElement('input');
+      d.className='digit';d.maxLength=1;
+      d.oninput=()=>d.value=d.value.replace(/[^0-9]/g,'');
+      td.appendChild(d);
+      if(c<3){
+        const k=document.createElement('input');
+        k.className='carry';k.maxLength=1;
+        k.oninput=()=>k.value=k.value.replace(/[^0-9]/g,'');
+        td.appendChild(k);
+      }
+      tr.appendChild(td);
+    }
+    return tr;
+  }
+}
+
+/* DnD — digits & both tools (HTML5) */
+function handleDrop(e){
+  const data=JSON.parse(e.dataTransfer.getData('text/plain'));
+  const tgt=e.currentTarget;
+
+  if(data.type==='borrow'){ addBorrowMarker(tgt); return; }
+  if(data.type==='extend'){ addExtendMarker(tgt); return; }
+
+  /* digits */
+  const {row,col,val}=data;
+  if(tgt.dataset.row===row && tgt.dataset.col===String(col)){
+    tgt.textContent=val;tgt.classList.add('filled');
+  }else flash(tgt);
+}
+const flash=e=>{e.classList.add('wrong');setTimeout(()=>e.classList.remove('wrong'),350);};
+
+/* marker helpers */
+function addBorrowMarker(cell){
+  if(cell.querySelector('.borrowMarker')) return;
+  const m=document.createElement('div');m.className='borrowMarker';
+  const inp=document.createElement('input');inp.className='borrowDigit';inp.maxLength=2;
+  inp.oninput=()=>{inp.value=inp.value.replace(/[^0-9]/g,'');
+                   inp.style.width = inp.value.length>1 ? 'calc(var(--cell)*0.48)' : 'calc(var(--cell)*0.33)';};
+  m.appendChild(inp);cell.appendChild(m);
+}
+function addExtendMarker(cell){
+  if(cell.querySelector('.extendMarker')) return;
+  const m=document.createElement('div');m.className='extendMarker';
+  const inp=document.createElement('input');inp.className='extendDigit';inp.maxLength=1;
+  inp.oninput=()=>inp.value=inp.value.replace(/[^0-9]/g,'');
+  m.appendChild(inp);cell.appendChild(m);
+}
+
+/* Touch/Pen Pointer drag polyfill (digits + tools) */
+let dragGhost=null, hoverCell=null;
+function createGhostFrom(el, x, y){
+  const g = el.cloneNode(true);
+  Object.assign(g.style,{
+    position:'fixed',left:(x - el.offsetWidth/2)+'px',top:(y - el.offsetHeight/2)+'px',
+    width:getComputedStyle(el).width,height:getComputedStyle(el).height,opacity:'0.95',
+    pointerEvents:'none',transform:'scale(1.05)',zIndex:'99'
+  });
+  document.body.appendChild(g);
+  return g;
+}
+function pointerMove(ev){
+  if(!dragGhost) return;
+  dragGhost.style.left=(ev.clientX - dragGhost.offsetWidth/2)+'px';
+  dragGhost.style.top =(ev.clientY - dragGhost.offsetHeight/2)+'px';
+  const t = document.elementsFromPoint(ev.clientX, ev.clientY).find(el=>el.classList && el.classList.contains('drop'));
+  if(hoverCell!==t){
+    if(hoverCell) hoverCell.classList.remove('hover');
+    hoverCell=t;
+    if(hoverCell) hoverCell.classList.add('hover');
+  }
+}
+function pointerUp(payload){
+  document.removeEventListener('pointermove',pointerMove);
+  document.removeEventListener('pointerup',onUp,true);
+  if(dragGhost){dragGhost.remove();dragGhost=null;}
+  if(hoverCell){
+    handleDrop({
+      dataTransfer:{ getData:()=>JSON.stringify(payload) },
+      currentTarget:hoverCell
+    });
+    hoverCell.classList.remove('hover');hoverCell=null;
+  }
+}
+function onUp(e){ /* placeholder; replaced per drag start */ }
+
+function startPointerDragDigit(e,payload){
+  if(e.pointerType==='mouse') return; // mouse uses native HTML5 DnD
+  e.preventDefault();
+  dragGhost = createGhostFrom(e.currentTarget, e.clientX, e.clientY);
+  document.addEventListener('pointermove',pointerMove,{passive:false});
+  onUp = ()=>pointerUp(payload);
+  document.addEventListener('pointerup',onUp,true);
+}
+function startPointerDragTool(e,type){
+  if(e.pointerType==='mouse') return;
+  e.preventDefault();
+  dragGhost = createGhostFrom(e.currentTarget, e.clientX, e.clientY);
+  document.addEventListener('pointermove',pointerMove,{passive:false});
+  onUp = ()=>pointerUp({type});
+  document.addEventListener('pointerup',onUp,true);
+}
+
+/* rounds */
+function newProblem(){
+  const [la,lb]=PAIRS[rnd(0,PAIRS.length-1)];
+  a=rnd(10**(la-1),10**la-1);
+  b=rnd(10**(lb-1),10**lb-1);
+  if(a<b)[a,b]=[b,a];
+  buildQBar();buildGrid();
+  document.querySelectorAll('.right,.wrong').forEach(x=>x.classList.remove('right','wrong'));
+  fitEverything();
+}
+$('newBtn').onclick=newProblem;
+
+/* scoring */
+const updateScore=()=>$('hudScore').textContent=`Score ${score}`;
+const yay=()=>confetti({particleCount:130,spread:75,origin:{y:0.25}});
+const nay=()=>{document.body.classList.add('flash');setTimeout(()=>document.body.classList.remove('flash'),350);};
+
+/* check */
+$('checkBtn').onclick=()=>{
+  let ok=true;
+  document.querySelectorAll('.drop').forEach(cell=>{
+    const target=cell.dataset.row==='a'?a:b;
+    const exp=pad4(String(target))[cell.dataset.col];
+    const got=cell.textContent||'0';
+    if(got===exp)mark(cell,true);else{mark(cell,false);ok=false;}
+  });
+  const want=pad4(String(a-b));
+  [...document.querySelectorAll('input.digit')].forEach((inp,i)=>{
+    const got=inp.value||'0';
+    if(got===want[i])mark(inp,true);else{mark(inp,false);ok=false;}
+  });
+  if(ok){score++;updateScore();yay();newProblem();if(mode==='target'&&score>=goal)endQuiz('🎉 Goal reached!');}
+  else{score=Math.max(0,score-1);updateScore();nay();}
+  function mark(el,good){el.classList.toggle('right',good);el.classList.toggle('wrong',!good);}
+};
+
+/* end */
+const endQuiz=msg=>{alert(`${msg}\nFinal score: ${score}`);location.reload()};
+
+/* toolbox drag data (desktop HTML5) + pointer fallback */
+$('borrowTool').ondragstart=e=>e.dataTransfer.setData('text/plain',JSON.stringify({type:'borrow'}));
+$('extendTool').ondragstart=e=>e.dataTransfer.setData('text/plain',JSON.stringify({type:'extend'}));
+$('borrowTool').addEventListener('pointerdown',e=>startPointerDragTool(e,'borrow'),{passive:false});
+$('extendTool').addEventListener('pointerdown',e=>startPointerDragTool(e,'extend'),{passive:false});
+
+/* initial layout tune */
+reserveForButtons(); reserveForToolbox();
+</script>
+</body>
+</html>
